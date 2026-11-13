@@ -43,20 +43,20 @@ export const backgroundWallpaper: BackgroundWallpaperConfig = {
 		// 桌面背景图片（支持单张或多张随机）
 		// desktop: "assets/images/DesktopWallpaper/d1.avif",
 		desktop: [
-			"assets/images/DesktopWallpaper/d1.jpg",
-			"assets/images/DesktopWallpaper/d2.jpg",
-			"assets/images/DesktopWallpaper/d3.jpg",
-			"assets/images/DesktopWallpaper/d4.jpg",
-			"assets/images/DesktopWallpaper/d5.jpg",
+			"assets/images/DesktopWallpaper/d1.avif",
+			"assets/images/DesktopWallpaper/d2.avif",
+			"assets/images/DesktopWallpaper/d3.avif",
+			"assets/images/DesktopWallpaper/d4.avif",
+			"assets/images/DesktopWallpaper/d5.avif",
 		],
 		// 移动背景图片（支持单张或多张随机）
 		// mobile: "assets/images/MobileWallpaper/m1.avif",
 		mobile: [
-			"assets/images/MobileWallpaper/m1.jpg",
-			"assets/images/MobileWallpaper/m2.jpg",
-			"assets/images/MobileWallpaper/m3.jpg",
-			"assets/images/MobileWallpaper/m4.jpg",
-			"assets/images/MobileWallpaper/m5.jpg",
+			"assets/images/MobileWallpaper/m1.avif",
+			"assets/images/MobileWallpaper/m2.avif",
+			"assets/images/MobileWallpaper/m3.avif",
+			"assets/images/MobileWallpaper/m4.avif",
+			"assets/images/MobileWallpaper/m5.avif",
 		],
 		// 背景视频播放地址
 		// 支持单个视频路径（字符串）或多个视频循环（数组）
@@ -115,8 +115,8 @@ export const backgroundWallpaper: BackgroundWallpaperConfig = {
 			enable: {
 				// 桌面端是否启用水波纹动画效果
 				desktop: true,
-				// 移动端是否启用水波纹动画效果
-				mobile: true,
+				// 移动端是否启用水波纹动画效果（移动端 GPU 开销较高，默认关闭）
+				mobile: false,
 			},
 			// 是否允许用户通过控制面板切换水波纹动画
 			switchable: true,
@@ -137,11 +137,11 @@ export const backgroundWallpaper: BackgroundWallpaperConfig = {
 		// 壁纸轮播配置，横幅壁纸和全屏壁纸共享，仅在配置多张图片时生效
 		carousel: {
 			// 是否启用壁纸轮播；关闭时保持每次刷新随机显示一张
-			enable: false,
+			enable: true,
 			// 轮播切换间隔（毫秒）
 			interval: 5000,
 			// 过渡效果: 'fade' 渐变 | 'zoom' 缩放 | 'slide' 滑动 | 'kenburns' 旋转木马
-			transitionEffect: "zoom",
+			transitionEffect: "kenburns",
 			// 是否允许用户通过控制面板切换壁纸轮播
 			switchable: true,
 		},
