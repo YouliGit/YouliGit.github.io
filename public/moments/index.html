@@ -382,7 +382,7 @@ textarea{font-family:inherit;border:0;outline:none;background:none;color:inherit
     </div>
     <input class="login-input" id="loginName" maxlength="12" placeholder="输入昵称">
     <button class="login-go" id="loginSubmit" disabled>进入朋友圈</button>
-    <div class="login-note">点赞、评论、发布需要身份。信息只保存在本设备，保留 15 天，到期自动清除。</div>
+    <div class="login-note">点赞、评论需要身份。信息只保存在本设备，保留 15 天，到期自动清除。</div>
     <button class="login-cancel" id="loginCancel">暂不登录</button>
   </div>
 </div>
@@ -407,6 +407,18 @@ textarea{font-family:inherit;border:0;outline:none;background:none;color:inherit
     </div>
     <div class="login-note">图案不正确，请重试</div>
     <button class="login-cancel" id="idMenuClose">取消</button>
+  </div>
+</div>
+
+<div class="login" id="ownerLogin" hidden>
+  <div class="login-mask"></div>
+  <div class="login-card">
+    <div class="login-title">作者验证</div>
+    <div class="login-note" id="ownerPwdHint">密码由5位大小字母加数字写组合</div>
+    <input class="login-input" id="ownerPwd" type="password" maxlength="32" placeholder="请输入密码">
+    <button class="login-go" id="ownerPwdSubmit">验证</button>
+    <div class="login-note">验证通过后可发布与管理动态</div>
+    <button class="login-cancel" id="ownerPwdCancel">取消</button>
   </div>
 </div>
 
@@ -490,6 +502,45 @@ function art(seed, w = 900, h = 900) {
   return svgURI(svg);
 }
 
+/* 服务端只存种子编号，前端还原为离线插画，避免 JSON 塞入大体积 data URI */
+function normalizePost(p) {
+  if (!p || typeof p !== 'object') return p;
+  const norm = m => (m && m.kind === 'seed') ? { type: 'img', src: art(m.seed, m.w || 900, m.h || 900) } : m;
+  if (Array.isArray(p.media)) p.media = p.media.map(norm);
+  if (p.music && p.music.coverSeed) p.music.cover = art(p.music.coverSeed, p.music.coverW || 300, p.music.coverH || 300);
+  if (p.video && p.video.srcSeed) p.video.src = art(p.video.srcSeed, p.video.srcW || 600, p.video.srcH || 800);
+  if (p.link && p.link.thumbSeed) p.link.thumb = art(p.link.thumbSeed, p.link.thumbW || 200, p.link.thumbH || 200);
+  if (!Array.isArray(p.likes)) p.likes = [];
+  if (!Array.isArray(p.comments)) p.comments = [];
+  return p;
+}
+
+/* 启动时拉取服务端动态与作者会话，失败则保留本地降级数据 */
+async function initServer() {
+  if (!API_BASE) return false;
+  try {
+    const [postsRes, sessRes] = await Promise.all([
+      fetch(API_BASE + '/posts', { credentials: 'same-origin', cache: 'no-store' }),
+      fetch(API_BASE + '/session', { credentials: 'same-origin', cache: 'no-store' })
+    ]);
+    if (!postsRes.ok) return false;
+    const list = await postsRes.json();
+    if (Array.isArray(list)) {
+      POSTS.length = 0;
+      list.forEach(p => POSTS.push(normalizePost(p)));
+    }
+    apiReady = true;
+    if (sessRes.ok) {
+      const s = await sessRes.json();
+      ownerSession = !!s.owner;
+      if (ownerSession) identity = ownerIdentity();
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function avatar(name, seed) {
   const hue = HUES[Math.abs(seed) % HUES.length];
   const ch = String(name).trim().slice(0, 1);
@@ -503,6 +554,16 @@ function avatar(name, seed) {
     <text x="60" y="78" font-size="52" font-weight="600" fill="#fff" fill-opacity=".95" text-anchor="middle" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">${ch}</text>
   </svg>`;
   return svgURI(svg);
+}
+
+/* ============ 服务端数据接口 ============ */
+/* 线上走同源 API；本地 file:// 直接打开时降级为单机 localStorage 模式 */
+const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:') ? '/moments-api' : '';
+let ownerSession = false;
+let apiReady = false;
+function isAuthor() {
+  if (apiReady) return ownerSession;
+  try { return localStorage.getItem('moments_owner_mode') === '1'; } catch (e) { return false; }
 }
 
 /* ============ 数据 ============ */
@@ -628,9 +689,8 @@ let pendingLogin = null;
 let loginAvatar = '';
 
 function isOwnerMode() {
-  // 默认游客；只有用隐藏入口手动切过作者才记为作者
-  try { return localStorage.getItem(OWNER_MODE_KEY) === '1'; }
-  catch (e) { return false; }
+  // 线上以服务端 HttpOnly Cookie 为准；file:// 单机降级才看本地开关
+  return isAuthor();
 }
 
 function ownerIdentity() {
@@ -835,18 +895,67 @@ function closeIdMenu() {
   clearPattern();
 }
 
-function toggleIdentityMode() {
-  if (isOwnerMode()) {
+async function toggleIdentityMode() {
+  closeIdMenu();
+  if (isAuthor()) {
+    if (apiReady) {
+      try { await fetch(API_BASE + '/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) { /* 忽略 */ }
+      ownerSession = false;
+    }
     try { localStorage.setItem(OWNER_MODE_KEY, '0'); } catch (e) { /* 忽略 */ }
-    loadIdentity();
+    clearIdentity();
     toast('已切换为游客，互动需创建用户');
   } else {
-    try { localStorage.setItem(OWNER_MODE_KEY, '1'); } catch (e) { /* 忽略 */ }
-    loadIdentity();
-    toast('已切回作者游狸');
+    // 隐藏入口只负责弹出验证框，真正的权限由服务端密码校验
+    $('#ownerLogin').hidden = false;
+    $('#ownerPwd').value = '';
+    $('#ownerPwdHint').textContent = '密码由5位大小字母加数字写组合';
+    document.body.style.overflow = 'hidden';
+    setTimeout(() => $('#ownerPwd').focus(), 80);
   }
-  closeIdMenu();
 }
+
+async function submitOwnerPwd() {
+  const pwd = $('#ownerPwd').value;
+  if (!pwd) return;
+  if (apiReady) {
+    try {
+      const r = await fetch(API_BASE + '/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: pwd })
+      });
+      const j = await r.json();
+      if (!j.ok) {
+        $('#ownerPwdHint').textContent = '密码错误，请重试';
+        $('#ownerPwd').value = '';
+        return;
+      }
+      ownerSession = true;
+    } catch (e) {
+      $('#ownerPwdHint').textContent = '验证失败，请稍后再试';
+      return;
+    }
+  }
+  // file:// 单机模式无多用户风险，保留本地作者开关
+  try { localStorage.setItem(OWNER_MODE_KEY, '1'); } catch (e) { /* 忽略 */ }
+  identity = ownerIdentity();
+  $('#ownerLogin').hidden = true;
+  document.body.style.overflow = '';
+  toast('已切回作者游狸');
+}
+
+$('#ownerPwdSubmit').addEventListener('click', submitOwnerPwd);
+$('#ownerPwd').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); submitOwnerPwd(); }
+});
+function closeOwnerLogin() {
+  $('#ownerLogin').hidden = true;
+  if (composer.hidden) document.body.style.overflow = '';
+}
+$('#ownerPwdCancel').addEventListener('click', closeOwnerLogin);
+document.querySelector('#ownerLogin .login-mask').addEventListener('click', closeOwnerLogin);
 
 patternGrid.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -1001,6 +1110,7 @@ function renderFeed() {
   feed.innerHTML = POSTS.map(renderPost).join('');
 }
 renderFeed();
+initServer().then(() => renderFeed());
 $('#coverImg').src = 'moments-assets/cover.png';
 $('#ownerAvatar').src = MY_AVATAR;
 
@@ -1031,6 +1141,7 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 $('#backBtn').addEventListener('click', () => toast('你还想看啥'));
 $('#camBtn').addEventListener('click', () => {
+  if (!isAuthor()) { toast('仅作者可发布动态'); return; }
   ensureIdentity().then(id => { if (id) openComposer(); });
 });
 
@@ -1044,10 +1155,10 @@ function openBubble(btn) {
   const p = POSTS.find(x => x.id === id);
   if (!p) return;
   bubbleFor = id;
-  const liked = !!identity && p.likes.includes(identity.name);
+  const liked = !!identity && Array.isArray(p.likes) && p.likes.includes(identity.name);
   bubble.innerHTML = `<button class="bubble-item" data-act="like">${liked ? '取消' : '赞'}</button>
     <button class="bubble-item" data-act="comment">评论</button>
-    ${identity && identity.owner ? '<button class="bubble-item" data-act="delete">删除</button>' : ''}
+    ${isAuthor() ? '<button class="bubble-item" data-act="delete">删除</button>' : ''}
     <span class="bubble-arrow"></span>`;
   bubble.style.visibility = 'hidden';
   bubble.hidden = false;
@@ -1082,37 +1193,62 @@ bubble.addEventListener('click', e => {
   closeBubble();
   if (!p) return;
   if (act === 'like') {
-    ensureIdentity().then(id => {
+    ensureIdentity().then(async id => {
       if (!id) return;
-      const i = p.likes.indexOf(id.name);
-      if (i >= 0) p.likes.splice(i, 1); else p.likes.push(id.name);
-      refreshPost(p.id);
-      if (i < 0) toast('已点赞');
+      if (apiReady) {
+        try {
+          const r = await fetch(API_BASE + '/like', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: p.id, name: id.name })
+          });
+          const j = await r.json();
+          if (!j.ok) { toast(j.error || '操作失败'); return; }
+          Object.assign(p, normalizePost(j.post));
+          refreshPost(p.id);
+          toast(p.likes.includes(id.name) ? '已点赞' : '已取消');
+        } catch (e) { toast('网络异常'); }
+      } else {
+        const i = p.likes.indexOf(id.name);
+        if (i >= 0) p.likes.splice(i, 1); else p.likes.push(id.name);
+        refreshPost(p.id);
+        if (i < 0) toast('已点赞');
+      }
     });
   } else if (act === 'comment') {
     ensureIdentity().then(id => { if (id) openComment(p.id); });
   } else if (act === 'delete') {
-    if (!identity || !identity.owner) return;
+    if (!isAuthor()) return;
     confirm('确定删除这条朋友圈？删除后无法恢复。') && deletePost(p.id);
   }
 });
 
-/* 作者删除：同时清掉本地存档和演示数据记录 */
-function deletePost(id) {
+/* 作者删除：线上调服务端接口，file:// 单机降级才改本地存档 */
+async function deletePost(id) {
   const i = POSTS.findIndex(x => x.id === id);
   if (i < 0) return;
+  if (apiReady) {
+    try {
+      const r = await fetch(API_BASE + '/posts?id=' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'same-origin'
+      });
+      const j = await r.json();
+      if (!j.ok) { toast(j.error || '删除失败'); return; }
+    } catch (e) { toast('网络异常'); return; }
+  } else {
+    try {
+      const saved = JSON.parse(localStorage.getItem(USER_POSTS_KEY) || '[]');
+      const left = Array.isArray(saved) ? saved.filter(x => x && x.id !== id) : [];
+      localStorage.setItem(USER_POSTS_KEY, JSON.stringify(left));
+    } catch (e) { /* 忽略 */ }
+    try {
+      let deleted = JSON.parse(localStorage.getItem(DELETED_POSTS_KEY) || '[]');
+      if (!Array.isArray(deleted)) deleted = [];
+      if (deleted.indexOf(id) < 0) deleted.push(id);
+      localStorage.setItem(DELETED_POSTS_KEY, JSON.stringify(deleted));
+    } catch (e) { /* 忽略 */ }
+  }
   POSTS.splice(i, 1);
-  try {
-    const saved = JSON.parse(localStorage.getItem(USER_POSTS_KEY) || '[]');
-    const left = Array.isArray(saved) ? saved.filter(x => x && x.id !== id) : [];
-    localStorage.setItem(USER_POSTS_KEY, JSON.stringify(left));
-  } catch (e) { /* 忽略 */ }
-  try {
-    let deleted = JSON.parse(localStorage.getItem(DELETED_POSTS_KEY) || '[]');
-    if (!Array.isArray(deleted)) deleted = [];
-    if (deleted.indexOf(id) < 0) deleted.push(id);
-    localStorage.setItem(DELETED_POSTS_KEY, JSON.stringify(deleted));
-  } catch (e) { /* 忽略 */ }
   const el = document.getElementById('post-' + id);
   if (el) el.remove();
   toast('已删除');
@@ -1145,12 +1281,25 @@ commentInput.addEventListener('input', () => {
   commentInput.style.height = Math.min(commentInput.scrollHeight, 90) + 'px';
 });
 
-function sendComment() {
+async function sendComment() {
   const v = commentInput.value.trim();
   if (!v || !commentPost) return;
   const p = POSTS.find(x => x.id === commentPost);
   if (!p || !identity) return;
-  p.comments.push({ name: identity.name, text: v });
+  if (apiReady) {
+    try {
+      const r = await fetch(API_BASE + '/comment', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: p.id, name: identity.name, text: v })
+      });
+      const j = await r.json();
+      if (!j.ok) { toast(j.error || '评论失败'); return; }
+      Object.assign(p, normalizePost(j.post));
+    } catch (e) { toast('网络异常'); return; }
+  } else {
+    p.comments.push({ name: identity.name, text: v });
+  }
   refreshPost(p.id);
   closeComment();
   toast('评论成功');
@@ -1461,13 +1610,14 @@ $('#composerCancel').addEventListener('click', () => {
   closeComposer();
 });
 
-function submitPost() {
+async function submitPost() {
   const text = composerText.value.trim();
   if (!text && composerImages.length === 0) return;
   if (!identity) {
     ensureIdentity().then(id => { if (id) submitPost(); });
     return;
   }
+  if (!isAuthor()) { toast('仅作者可发布动态'); return; }
   const post = {
     id: 'u' + Date.now(),
     text: text,
@@ -1478,13 +1628,27 @@ function submitPost() {
     comments: [],
     author: { name: identity.name, avatar: identity.avatar }
   };
-  POSTS.unshift(post);
-  const saved = saveUserPosts();
+  if (apiReady) {
+    try {
+      const r = await fetch(API_BASE + '/posts', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(post)
+      });
+      const j = await r.json();
+      if (!j.ok) { toast(j.error || '发布失败，请重试'); return; }
+      POSTS.unshift(normalizePost(j.post));
+    } catch (e) { toast('发布失败，请检查网络'); return; }
+  } else {
+    POSTS.unshift(post);
+    saveUserPosts();
+  }
   renderFeed();
   resetComposer();
   closeComposer();
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  toast(saved ? '已发表' : '已发表（图片较大未能本地保存，刷新后仅保留文字）');
+  toast('已发表');
 }
 
 composerSubmit.addEventListener('click', submitPost);
