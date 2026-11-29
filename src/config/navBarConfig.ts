@@ -59,6 +59,9 @@ const getDynamicNavBarConfig = (): NavBarConfig => {
 			// 相册
 			LinkPresets.Gallery,
 
+			// 朋友圈
+			LinkPresets.Moments,
+
 			// 追番
 			LinkPresets.Anime,
 
@@ -189,6 +192,11 @@ export const LinkPresets: Record<string, NavBarLink> = {
 		url: "/anime/",
 		icon: "material-symbols:live-tv",
 		pageKey: "anime",
+	},
+	Moments: {
+		name: "朋友圈",
+		url: "/moments/gateway/",
+		icon: "material-symbols:forum-rounded",
 	},
 };
 

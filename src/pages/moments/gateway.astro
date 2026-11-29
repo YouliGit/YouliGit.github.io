@@ -1,0 +1,41 @@
+---
+import { Icon } from "astro-icon/components";
+import MainGridLayout from "@/layouts/MainGridLayout.astro";
+
+const title = "朋友圈";
+const description = "记录一些普通的日子，文字、照片，还有朋友们的点赞和留言。";
+---
+
+<MainGridLayout title={title} description={description}>
+  <div class="flex w-full rounded-(--radius-large) overflow-hidden relative min-h-32">
+    <div class="card-base z-10 px-9 py-6 relative w-full">
+      <div class="page-heading mb-6">
+        <div class="page-icon" aria-hidden="true">
+          <Icon name="material-symbols:forum-rounded" />
+        </div>
+        <div>
+          <h2>{title}</h2>
+          <p>{description}</p>
+        </div>
+      </div>
+
+      <div class="flex flex-col items-center justify-center py-14 text-center">
+        <div class="text-5xl mb-5 text-(--primary)">
+          <Icon name="material-symbols:photo-library" />
+        </div>
+        <p class="text-neutral-600 dark:text-neutral-300 mb-7 max-w-md">
+          这里是一个独立的朋友圈页面，文字、照片和互动都在那里。
+        </p>
+        <a
+          href="/moments/index.html"
+          target="_blank"
+          rel="noopener"
+          class="inline-flex items-center gap-2 px-7 py-3 rounded-xl bg-(--primary) text-white font-medium text-lg transition hover:opacity-90 active:scale-[0.98]"
+        >
+          <Icon name="material-symbols:arrow-forward-rounded" class="text-xl" />
+          进入朋友圈
+        </a>
+      </div>
+    </div>
+  </div>
+</MainGridLayout>
