@@ -1083,6 +1083,31 @@ function socialHTML(p) {
   return h + '</div>';
 }
 
+/* 时间显示：优先用时间戳，随当前时间自动变化 */
+function pad2(n) { return String(n).padStart(2, '0'); }
+function hhmm(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+function formatTime(ts) {
+  const now = Date.now();
+  const d = new Date(ts);
+  const dayDiff = Math.round((startOfDay(new Date(now)) - startOfDay(d)) / 86400000);
+  if (dayDiff <= 0) {
+    const min = Math.floor((now - ts) / 60000);
+    if (min < 1) return '刚刚';
+    if (min < 60) return min + '分钟前';
+    return Math.floor(min / 60) + '小时前';
+  }
+  if (dayDiff === 1) return '昨天 ' + hhmm(d);
+  if (dayDiff === 2) return '前天 ' + hhmm(d);
+  if (dayDiff < 30) return dayDiff + '天前';
+  if (dayDiff < 365) return Math.floor(dayDiff / 30) + '个月前';
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+function postTimeText(p) {
+  if (p && typeof p.ts === 'number' && isFinite(p.ts)) return formatTime(p.ts);
+  return (p && p.time) || '';
+}
+
 function renderPost(p, i = 0) {
   const a = p.author || { name: ME.name, avatar: MY_AVATAR };
   return `<article class="post" id="post-${p.id}" style="animation-delay:${Math.min(i * 35, 280)}ms">
@@ -1094,7 +1119,7 @@ function renderPost(p, i = 0) {
         ${mediaHTML(p)}
         ${p.loc ? `<div class="post-loc">${ICON_PIN}${esc(p.loc)}</div>` : ''}
         <div class="post-foot">
-          <span class="post-time">${esc(p.time)}</span>
+          <span class="post-time">${esc(postTimeText(p))}</span>
           <button class="post-menu" data-menu="${p.id}" aria-label="更多">
             <span class="dotbox"><i></i><i></i><i></i></span>
           </button>
@@ -1112,6 +1137,17 @@ function renderFeed() {
 renderFeed();
 initServer().then(() => renderFeed());
 $('#coverImg').src = 'moments-assets/cover.png';
+
+/* 每分钟刷新相对时间，不重建整个列表，避免打断已展开的评论框 */
+function refreshTimes() {
+  POSTS.forEach(p => {
+    const el = document.getElementById('post-' + p.id);
+    const t = el && el.querySelector('.post-time');
+    if (t) t.textContent = postTimeText(p);
+  });
+}
+setInterval(() => { if (!document.hidden) refreshTimes(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshTimes(); });
 $('#ownerAvatar').src = MY_AVATAR;
 
 function refreshPost(id) {
@@ -1624,6 +1660,7 @@ async function submitPost() {
     media: composerImages.map(src => ({ type: 'img', src: src })),
     loc: composerLoc.value.trim(),
     time: '刚刚',
+    ts: Date.now(),
     likes: [],
     comments: [],
     author: { name: identity.name, avatar: identity.avatar }

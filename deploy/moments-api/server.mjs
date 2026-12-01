@@ -101,6 +101,12 @@ const SEED_POSTS = [
   },
 ];
 
+/* 种子动态补上创建时间戳，便于前端按当前时间显示相对时间 */
+const SEED_AGO_HOURS = [2, 5, 26, 27, 50, 51, 72, 72];
+SEED_POSTS.forEach((p, i) => {
+  p.ts = Date.now() - (SEED_AGO_HOURS[i] ?? (i + 1) * 24) * 3600000;
+});
+
 /* ---------- 数据存储（单进程 + 原子写入） ---------- */
 let writeChain = Promise.resolve();
 
@@ -127,6 +133,91 @@ function writePosts(posts) {
   });
   writeChain = task.catch(() => {});
   return task;
+}
+
+/* ---------- 时间戳补全：旧数据只有 time 文案，尽量还原真实发布时间 ---------- */
+const TZ_OFFSET = 8 * 60 * 60 * 1000;
+
+function shanghaiParts(ms) {
+  const d = new Date(ms + TZ_OFFSET);
+  return {
+    y: d.getUTCFullYear(),
+    mo: d.getUTCMonth(),
+    d: d.getUTCDate(),
+  };
+}
+
+function fromShanghai(y, mo, d, h, mi) {
+  return Date.UTC(y, mo, d, h, mi) - TZ_OFFSET;
+}
+
+function parseTimeText(text, nowMs) {
+  if (!text) return null;
+  const s = String(text).trim();
+  if (s === "刚刚") return nowMs;
+  let m;
+  if ((m = s.match(/^(\d+)\s*秒前$/))) return nowMs - Number(m[1]) * 1000;
+  if ((m = s.match(/^(\d+)\s*分钟前$/))) return nowMs - Number(m[1]) * 60000;
+  if ((m = s.match(/^(\d+)\s*小时前$/))) return nowMs - Number(m[1]) * 3600000;
+  if ((m = s.match(/^(\d+)\s*天前$/))) return nowMs - Number(m[1]) * 86400000;
+  if ((m = s.match(/^(\d+)\s*个?月前$/))) return nowMs - Number(m[1]) * 30 * 86400000;
+  if ((m = s.match(/^(昨天|前天)\s*(\d{1,2}):(\d{2})$/))) {
+    const p = shanghaiParts(nowMs);
+    const offset = m[1] === "昨天" ? 1 : 2;
+    const base = new Date(Date.UTC(p.y, p.mo, p.d) - offset * 86400000);
+    return fromShanghai(
+      base.getUTCFullYear(),
+      base.getUTCMonth(),
+      base.getUTCDate(),
+      Number(m[2]),
+      Number(m[3])
+    );
+  }
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function postTimestamp(p, nowMs) {
+  if (p && typeof p.ts === "number" && Number.isFinite(p.ts)) return p.ts;
+  // 真实动态的 id 形如 u<毫秒时间戳>-xxxx，可直接取创建时间
+  if (p && typeof p.id === "string") {
+    const m = p.id.match(/^u(\d{12,})-/);
+    if (m) {
+      const t = Number(m[1]);
+      if (Number.isFinite(t) && t > 0) return t;
+    }
+  }
+  return parseTimeText(p && p.time, nowMs);
+}
+
+function migrateTimestamps() {
+  if (!existsSync(DATA)) return;
+  let posts;
+  try {
+    posts = JSON.parse(readFileSync(DATA, "utf8"));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(posts)) return;
+  const now = Date.now();
+  let changed = false;
+  for (const p of posts) {
+    if (!p || typeof p !== "object") continue;
+    if (typeof p.ts === "number" && Number.isFinite(p.ts)) continue;
+    const ts = postTimestamp(p, now);
+    if (ts == null) continue;
+    p.ts = ts;
+    changed = true;
+  }
+  if (!changed) return;
+  try {
+    const tmp = DATA + ".tmp";
+    writeFileSync(tmp, JSON.stringify(posts, null, 2), "utf8");
+    renameSync(tmp, DATA);
+    console.log(`[moments-api] 已为旧动态补全时间戳：${posts.length} 条`);
+  } catch (e) {
+    console.log(`[moments-api] 时间戳补全失败：${e && e.message ? e.message : e}`);
+  }
 }
 
 /* ---------- 留言板数据（任何人可写，服务端记录 IP / 时间 / 位置） ---------- */
@@ -427,6 +518,7 @@ async function handle(req, res) {
       media,
       loc: cleanStr(body.loc, 80),
       time: "刚刚",
+      ts: Date.now(),
       likes: [],
       comments: [],
       author: { name: "游狸", avatar: "moments-assets/avatar.jpg" },
@@ -485,6 +577,7 @@ async function handle(req, res) {
 }
 
 ensureData();
+migrateTimestamps();
 
 http
   .createServer((req, res) => {
