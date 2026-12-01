@@ -5,6 +5,8 @@ import { announcementConfig } from "@/config/announcementConfig";
 import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import type { WidgetComponentConfig } from "@/types/config";
+import { url } from "@/utils/url-utils";
+import { getCollection } from "astro:content";
 
 const config = announcementConfig;
 
@@ -16,6 +18,62 @@ interface Props {
 const { class: className, style, widgetConfig } = Astro.props;
 
 const showTitle = widgetConfig?.showTitle !== false;
+
+// 公告自动展示最新一条动态；没有动态时回退到配置的固定文案
+const dynamics = await getCollection("dynamic");
+dynamics.sort((a, b) => b.data.published.getTime() - a.data.published.getTime());
+const latest = dynamics[0];
+
+function toPlainText(text: string): string {
+	return text
+		.replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/^\s{0,3}#{1,6}\s*/gm, "")
+		.replace(/\*\*|__|`|\*/g, "")
+		.trim();
+}
+
+let dynamicTitle = "";
+let dynamicSummary = "";
+if (latest) {
+	const lines = String(latest.body ?? "")
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	const firstLine = lines[0] ?? "";
+	const boldTitle = firstLine.match(/^\*\*(.+?)\*\*\s*(.*)$/);
+	const headingTitle = firstLine.match(/^#{1,6}\s+(.+)$/);
+
+	if (boldTitle || headingTitle) {
+		const match = boldTitle || headingTitle;
+		dynamicTitle = toPlainText(match[1] + " " + (boldTitle ? match[2] : ""));
+		dynamicSummary = lines
+			.slice(1)
+			.find((line) => !/^[-*]\s/.test(line) && !line.startsWith("**") && !line.startsWith("![")) ?? "";
+	} else {
+		dynamicTitle = i18n(I18nKey.latestDynamics);
+		dynamicSummary = firstLine;
+	}
+	dynamicSummary = toPlainText(dynamicSummary);
+	if (dynamicSummary.length > 90) dynamicSummary = dynamicSummary.slice(0, 90) + "…";
+}
+
+let dynamicDate = "";
+if (latest) {
+	const parts = new Intl.DateTimeFormat("zh-CN", {
+		timeZone: "Asia/Shanghai",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false,
+	}).formatToParts(latest.data.published);
+	const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+	dynamicDate = `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`;
+}
+
+const showLink = config.link?.enable !== false;
 ---
 
 <!-- 组件显示现在由sidebarLayoutConfig统一控制，无需检查config.enable -->
@@ -26,40 +84,79 @@ const showTitle = widgetConfig?.showTitle !== false;
   class={className}
   style={style}
 >
-  <div>
-    <!-- 公告栏内容 -->
-    <div class="text-neutral-600 dark:text-neutral-300 leading-relaxed mb-3">
-      {config.content}
-    </div>
-
-    <!-- 可选链接和关闭按钮 -->
-    <div class="flex items-center justify-between gap-3">
+  {
+    latest ? (
       <div>
-        {
-          config.link && config.link.enable !== false && (
-            <a
-              href={config.link.url}
-              target={config.link.external ? "_blank" : "_self"}
-              rel={config.link.external ? "noopener noreferrer" : undefined}
-              class="btn-regular rounded-lg px-3 py-1.5 text-sm font-medium active:scale-95 transition-transform"
-            >
-              {config.link.text}
-            </a>
-          )
-        }
-      </div>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 text-xs text-(--content-meta)">
+          <span class="font-medium text-(--primary)">{i18n(I18nKey.latestDynamics)}</span>
+          <time datetime={latest.data.published.toISOString()}>{dynamicDate}</time>
+        </div>
+        <div class="font-medium leading-snug mb-1.5">{dynamicTitle}</div>
+        <div class="text-neutral-600 dark:text-neutral-300 leading-relaxed mb-3">
+          {dynamicSummary}
+        </div>
 
-      {
-        config.closable && (
-          <button
-            class="btn-regular rounded-lg h-8 w-8 text-sm hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors"
-            onclick="this.closest('widget-layout').style.display='none'"
-            aria-label={i18n(I18nKey.announcementClose)}
-          >
-            <Icon is:inline name="fa7-solid:xmark" class="text-sm" />
-          </button>
-        )
-      }
-    </div>
-  </div>
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            {showLink && (
+              <a
+                href={url("/dynamic/")}
+                target="_self"
+                class="btn-regular rounded-lg px-3 py-1.5 text-sm font-medium active:scale-95 transition-transform"
+              >
+                {i18n(I18nKey.moreDynamics)}
+              </a>
+            )}
+          </div>
+
+          {
+            config.closable && (
+              <button
+                class="btn-regular rounded-lg h-8 w-8 text-sm hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors"
+                onclick="this.closest('widget-layout').style.display='none'"
+                aria-label={i18n(I18nKey.announcementClose)}
+              >
+                <Icon is:inline name="fa7-solid:xmark" class="text-sm" />
+              </button>
+            )
+          }
+        </div>
+      </div>
+    ) : (
+      <div>
+        <div class="text-neutral-600 dark:text-neutral-300 leading-relaxed mb-3">
+          {config.content}
+        </div>
+
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            {
+              config.link && config.link.enable !== false && (
+                <a
+                  href={config.link.url}
+                  target={config.link.external ? "_blank" : "_self"}
+                  rel={config.link.external ? "noopener noreferrer" : undefined}
+                  class="btn-regular rounded-lg px-3 py-1.5 text-sm font-medium active:scale-95 transition-transform"
+                >
+                  {config.link.text}
+                </a>
+              )
+            }
+          </div>
+
+          {
+            config.closable && (
+              <button
+                class="btn-regular rounded-lg h-8 w-8 text-sm hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors"
+                onclick="this.closest('widget-layout').style.display='none'"
+                aria-label={i18n(I18nKey.announcementClose)}
+              >
+                <Icon is:inline name="fa7-solid:xmark" class="text-sm" />
+              </button>
+            )
+          }
+        </div>
+      </div>
+    )
+  }
 </WidgetLayout>
