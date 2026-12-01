@@ -1,12 +1,12 @@
 ---
 import { getEntry, render } from "astro:content";
-import Comment from "@components/comment/index.astro";
 import Markdown from "@components/common/Markdown.astro";
 import { Icon } from "astro-icon/components";
-import { commentConfig, siteConfig } from "@/config";
+import { siteConfig } from "@/config";
 import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import MainGridLayout from "@/layouts/MainGridLayout.astro";
+import "@/styles/pages/common.css";
 
 // 检查页面是否启用
 if (!siteConfig.pages.guestbook) {
@@ -21,10 +21,6 @@ if (!guestbookPost) {
 
 const { Content } = await render(guestbookPost);
 
-// 检查评论系统是否启用
-const isCommentEnabled = commentConfig?.type && commentConfig.type !== "none";
-
-// 页面标题和描述
 const title = i18n(I18nKey.guestbook);
 const description = i18n(I18nKey.guestbookDescription);
 ---
@@ -34,57 +30,321 @@ const description = i18n(I18nKey.guestbookDescription);
     class="flex w-full rounded-(--radius-large) overflow-hidden relative min-h-32"
   >
     <div class="card-base z-10 px-9 py-6 relative w-full">
-      <!-- 页面标题和描述 -->
       <div class="mb-8">
-        <div class="flex items-center gap-3 mb-3">
-          <div class="h-8 w-8 rounded-lg bg-(--primary) flex items-center justify-center text-white dark:text-black/70">
-            <Icon is:inline name="material-symbols:chat" class="text-[1.5rem]"></Icon>
+        <div class="page-heading">
+          <div class="page-icon" aria-hidden="true">
+            <Icon name="material-symbols:chat" />
           </div>
-          <div class="text-3xl font-bold text-neutral-900 dark:text-neutral-100">
-            {title}
+          <div>
+            <h2>{title}</h2>
+            {description && <p>{description}</p>}
           </div>
         </div>
-        {description && (
-          <p class="text-base text-neutral-600 dark:text-neutral-400 leading-relaxed mb-4">
-            {description}
-          </p>
-        )}
       </div>
-      
+
       <Markdown class="mt-2">
         <Content />
       </Markdown>
     </div>
   </div>
 
-  <!-- 评论区 -->
-  <div class="mt-4">
-    {isCommentEnabled ? (
-      <Comment post={guestbookPost} customPath="/guestbook/" />
-    ) : (
-      <div class="card-base p-8 mb-6 relative overflow-hidden">
-        <div class="text-center py-8 text-(--content-meta)">
-          <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-(--btn-regular-bg) flex items-center justify-center">
-            <svg
-              class="w-8 h-8 text-(--primary)"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-              ></path>
-            </svg>
-          </div>
-          <p class="text-base mb-2">{i18n(I18nKey.commentNotConfigured)}</p>
-          <p class="text-sm text-(--content-meta) opacity-75">
-            {i18n(I18nKey.guestbookCommentHint)}
+  <!-- 留言板：开放给所有人 -->
+  <div class="mt-4" id="guestbook-app">
+    <div class="card-base px-6 py-6 md:px-9 md:py-8 relative overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div>
+          <h3 class="text-lg font-semibold">写下留言</h3>
+          <p class="text-sm text-(--content-meta) mt-1">
+            留下你的名字和想说的话
           </p>
         </div>
+        <button
+          type="button"
+          id="gb-focus"
+          class="rounded-full px-5 py-2 text-sm font-medium border border-(--primary) text-(--primary) hover:opacity-80 transition"
+        >
+          写留言
+        </button>
       </div>
-    )}
+
+      <form id="gb-form" class="flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5">
+          <label for="gb-name" class="text-sm font-medium">你的名字 <span class="text-(--primary)">*</span></label>
+          <input
+            id="gb-name"
+            name="name"
+            type="text"
+            required
+            maxlength="24"
+            placeholder="怎么称呼你"
+            autocomplete="nickname"
+            class="w-full rounded-xl border border-black/10 dark:border-white/15 bg-transparent px-4 py-2.5 text-sm outline-none focus:border-(--primary) transition"
+          />
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <label for="gb-text" class="text-sm font-medium">留言内容 <span class="text-(--primary)">*</span></label>
+          <textarea
+            id="gb-text"
+            name="text"
+            required
+            maxlength="1000"
+            rows="4"
+            placeholder="写点什么吧…"
+            class="w-full rounded-xl border border-black/10 dark:border-white/15 bg-transparent px-4 py-3 text-sm outline-none focus:border-(--primary) transition resize-y"
+          ></textarea>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <span id="gb-status" class="text-sm text-(--content-meta)" role="status"></span>
+          <button
+            id="gb-submit"
+            type="submit"
+            class="rounded-full px-6 py-2 text-sm font-medium text-white bg-(--primary) hover:opacity-85 transition disabled:opacity-50"
+          >
+            提交留言
+          </button>
+        </div>
+      </form>
+
+      <div class="my-7 border-t border-dashed border-black/10 dark:border-white/15"></div>
+
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-semibold">全部留言</h3>
+        <span id="gb-count" class="text-sm text-(--content-meta)"></span>
+      </div>
+      <div id="gb-list" class="flex flex-col gap-4"></div>
+    </div>
   </div>
 </MainGridLayout>
+
+<script>
+  // 本地开发直连数据服务，线上走同源反代
+  const GB_BASE = import.meta.env.DEV
+    ? "http://127.0.0.1:8085/guestbook-api"
+    : "/guestbook-api";
+  const GB_API = GB_BASE + "/messages";
+
+  function gbEsc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function gbTime(ts) {
+    const d = new Date(ts);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function initGuestbook() {
+    const app = document.getElementById("guestbook-app");
+    if (!app || app.dataset.ready === "1") return;
+    app.dataset.ready = "1";
+
+    const form = document.getElementById("gb-form");
+    const nameInput = document.getElementById("gb-name");
+    const textInput = document.getElementById("gb-text");
+    const status = document.getElementById("gb-status");
+    const submitBtn = document.getElementById("gb-submit");
+    const focusBtn = document.getElementById("gb-focus");
+    const list = document.getElementById("gb-list");
+    const count = document.getElementById("gb-count");
+    if (!form || !nameInput || !textInput || !status || !submitBtn || !list || !count) return;
+
+    function replyHtml(r) {
+      return `<div class="mt-2 pl-3 border-l-2 border-(--primary)/25">
+        <div class="flex flex-wrap items-baseline gap-x-2">
+          <strong class="text-xs">${gbEsc(r.name)}</strong>
+          <time class="text-[11px] text-(--content-meta)">${gbTime(r.ts)}</time>
+          <span class="text-[11px] text-(--content-meta) opacity-75">${gbEsc(r.location || "未知位置")}</span>
+        </div>
+        <p class="text-sm leading-relaxed mt-1 break-words">${gbEsc(r.text).replace(/\n/g, "<br>")}</p>
+      </div>`;
+    }
+
+    function render(items) {
+      count.textContent = `共 ${items.length} 条`;
+      if (!items.length) {
+        list.innerHTML =
+          '<div class="text-center py-10 text-sm text-(--content-meta)">还没有留言，来做第一个吧 ✨</div>';
+        return;
+      }
+      list.innerHTML = items
+        .map((m) => {
+          const initial = gbEsc(String(m.name || "?").charAt(0).toUpperCase());
+          const body = gbEsc(m.text).replace(/\n/g, "<br>");
+          const replies = (m.replies || []).map(replyHtml).join("");
+          return `<article class="rounded-2xl border border-black/8 dark:border-white/12 px-4 py-4" data-id="${gbEsc(m.id)}">
+            <div class="flex gap-3">
+              <div class="shrink-0 w-10 h-10 rounded-full bg-(--primary)/12 text-(--primary) flex items-center justify-center font-semibold">${initial}</div>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                  <strong class="text-sm">${gbEsc(m.name)}</strong>
+                  <time class="text-xs text-(--content-meta)">${gbTime(m.ts)}</time>
+                </div>
+                <div class="text-xs text-(--content-meta) mt-0.5 opacity-80">
+                  来自 ${gbEsc(m.location || "未知位置")}
+                </div>
+                <p class="text-sm leading-relaxed mt-2 break-words">${body}</p>
+                <div class="flex items-center gap-5 mt-3 text-xs">
+                  <button type="button" data-act="like" class="flex items-center gap-1 transition ${m.liked ? "text-(--primary)" : "text-(--content-meta) hover:text-(--primary)"}">
+                    <span>👍</span><span data-like-count>${m.likeCount || 0}</span>
+                  </button>
+                  <button type="button" data-act="reply" class="flex items-center gap-1 text-(--content-meta) hover:text-(--primary) transition">
+                    <span>💬</span><span>回复${m.replies && m.replies.length ? " (" + m.replies.length + ")" : ""}</span>
+                  </button>
+                </div>
+                <div class="reply-box hidden mt-3"></div>
+                ${replies ? `<div class="reply-list mt-3 space-y-2">${replies}</div>` : ""}
+              </div>
+            </div>
+          </article>`;
+        })
+        .join("");
+    }
+
+    async function api(action, payload) {
+      const r = await fetch(GB_BASE + action, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || "操作失败");
+      return j;
+    }
+
+    async function load() {
+      try {
+        const r = await fetch(GB_API, { cache: "no-store" });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        render(await r.json());
+      } catch {
+        status.textContent = "留言服务暂时不可用，请稍后再试";
+        list.innerHTML =
+          '<div class="text-center py-10 text-sm text-(--content-meta)">暂时无法加载留言</div>';
+      }
+    }
+
+    focusBtn?.addEventListener("click", () => {
+      (nameInput.value.trim() ? textInput : nameInput).focus();
+      app.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = nameInput.value.trim();
+      const text = textInput.value.trim();
+      if (!name) {
+        status.textContent = "请先备注你的名字";
+        nameInput.focus();
+        return;
+      }
+      if (!text) {
+        status.textContent = "写点什么再提交吧";
+        textInput.focus();
+        return;
+      }
+      status.textContent = "提交中…";
+      submitBtn.disabled = true;
+      try {
+        await api("/messages", { name, text });
+        textInput.value = "";
+        status.textContent = "留言成功，感谢你的足迹 ✨";
+        await load();
+      } catch (err) {
+        status.textContent = "提交失败：" + (err && err.message ? err.message : "请稍后再试");
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    list.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const article = btn.closest("article");
+      if (!article) return;
+      const id = article.dataset.id;
+      const act = btn.dataset.act;
+
+      if (act === "like") {
+        btn.disabled = true;
+        try {
+          const j = await api("/like", { id });
+          const c = article.querySelector("[data-like-count]");
+          if (c) c.textContent = j.likeCount;
+          btn.classList.toggle("text-(--primary)", j.liked);
+          btn.classList.toggle("text-(--content-meta)", !j.liked);
+        } catch (err) {
+          status.textContent = "点赞失败：" + (err && err.message ? err.message : "请稍后再试");
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (act === "reply") {
+        const box = article.querySelector(".reply-box");
+        if (!box) return;
+        if (!box.classList.contains("hidden")) {
+          box.classList.add("hidden");
+          box.innerHTML = "";
+          return;
+        }
+        box.classList.remove("hidden");
+        box.innerHTML = `<div class="rounded-xl border border-black/10 dark:border-white/15 p-3 flex flex-col gap-2">
+          <input class="reply-name w-full rounded-lg border border-black/10 dark:border-white/15 bg-transparent px-3 py-2 text-sm outline-none focus:border-(--primary)" placeholder="你的名字" maxlength="24" />
+          <textarea class="reply-text w-full rounded-lg border border-black/10 dark:border-white/15 bg-transparent px-3 py-2 text-sm outline-none focus:border-(--primary) resize-y" placeholder="回复内容" maxlength="500" rows="2"></textarea>
+          <div class="flex justify-end gap-2">
+            <button type="button" data-act="reply-cancel" class="px-3 py-1.5 text-xs rounded-full border border-black/10 dark:border-white/15">取消</button>
+            <button type="button" data-act="reply-submit" class="px-4 py-1.5 text-xs rounded-full bg-(--primary) text-white">发送</button>
+          </div>
+        </div>`;
+        box.querySelector(".reply-name")?.focus();
+        return;
+      }
+
+      if (act === "reply-cancel") {
+        const box = article.querySelector(".reply-box");
+        box.classList.add("hidden");
+        box.innerHTML = "";
+        return;
+      }
+
+      if (act === "reply-submit") {
+        const box = article.querySelector(".reply-box");
+        const n = box.querySelector(".reply-name");
+        const t = box.querySelector(".reply-text");
+        const name = n.value.trim();
+        const text = t.value.trim();
+        if (!name) {
+          status.textContent = "回复请填写名字";
+          n.focus();
+          return;
+        }
+        if (!text) {
+          status.textContent = "回复内容不能为空";
+          t.focus();
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await api("/reply", { id, name, text });
+          status.textContent = "回复成功";
+          await load();
+        } catch (err) {
+          status.textContent = "回复失败：" + (err && err.message ? err.message : "请稍后再试");
+        } finally {
+          btn.disabled = false;
+        }
+      }
+    });
+
+    load();
+  }
+
+  document.addEventListener("astro:page-load", initGuestbook);
+  initGuestbook();
+</script>

@@ -8,6 +8,7 @@
  *   MOMENTS_PASSWORD  作者密码（必填）
  *   MOMENTS_SECRET    签名密钥（必填，随机长字符串，勿泄露）
  *   MOMENTS_DATA      数据文件路径，默认 /srv/moments-data/posts.json
+ *   GUESTBOOK_DATA    留言数据文件，默认 /srv/moments-data/guestbook.json
  *   PORT / HOST       默认 8085 / 127.0.0.1
  *   SERVE_HTML        可选：本地联调时直接托管某个 HTML 文件
  */
@@ -19,6 +20,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 const PORT = Number(process.env.PORT || 8085);
 const HOST = process.env.HOST || "127.0.0.1";
 const DATA = resolve(process.env.MOMENTS_DATA || "/srv/moments-data/posts.json");
+const GUESTBOOK_DATA = resolve(process.env.GUESTBOOK_DATA || "/srv/moments-data/guestbook.json");
 const PASSWORD = process.env.MOMENTS_PASSWORD || "";
 const SECRET = process.env.MOMENTS_SECRET || randomBytes(32).toString("hex");
 const COOKIE = "moments_owner";
@@ -127,6 +129,66 @@ function writePosts(posts) {
   return task;
 }
 
+/* ---------- 留言板数据（任何人可写，服务端记录 IP / 时间 / 位置） ---------- */
+let guestbookChain = Promise.resolve();
+
+function readMessages() {
+  try {
+    const j = JSON.parse(readFileSync(GUESTBOOK_DATA, "utf8"));
+    return Array.isArray(j) ? j : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMessages(list) {
+  const task = guestbookChain.then(() => {
+    mkdirSync(dirname(GUESTBOOK_DATA), { recursive: true });
+    const tmp = GUESTBOOK_DATA + ".tmp";
+    writeFileSync(tmp, JSON.stringify(list, null, 2), "utf8");
+    renameSync(tmp, GUESTBOOK_DATA);
+  });
+  guestbookChain = task.catch(() => {});
+  return task;
+}
+
+function clientIp(req) {
+  const xf = req.headers["x-forwarded-for"];
+  if (typeof xf === "string" && xf.trim()) return xf.split(",")[0].trim();
+  const xr = req.headers["x-real-ip"];
+  if (typeof xr === "string" && xr.trim()) return xr.trim();
+  return req.socket.remoteAddress || "";
+}
+
+function isLocalIp(ip) {
+  return !ip || /^(::1|::ffff:127\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost)/i.test(ip);
+}
+
+// 国内可访问的 IP 归属地查询，返回 GBK 编码。失败不影响留言提交。
+async function locate(ip) {
+  if (isLocalIp(ip)) return "本机";
+  try {
+    const r = await fetch(
+      `https://whois.pconline.com.cn/ipJson.jsp?ip=${encodeURIComponent(ip)}&json=true`,
+      { signal: AbortSignal.timeout(4000) }
+    );
+    const buf = Buffer.from(await r.arrayBuffer());
+    const j = JSON.parse(new TextDecoder("gbk").decode(buf));
+    if (j.err) return "未知位置";
+    const parts = [j.pro, j.city].filter(Boolean);
+    return [...new Set(parts)].join(" ") || "未知位置";
+  } catch {
+    return "未知位置";
+  }
+}
+
+function maskIp(ip) {
+  if (!ip || isLocalIp(ip)) return ip || "未知";
+  if (ip.includes(":")) return ip.split(":").slice(0, 2).join(":") + ":*";
+  const p = ip.split(".");
+  return p.length === 4 ? `${p[0]}.${p[1]}.*.*` : ip;
+}
+
 /* ---------- 作者鉴权 ---------- */
 function sign(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -178,6 +240,7 @@ function json(res, code, obj) {
   res.writeHead(code, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
+    "access-control-allow-origin": "*",
     ...(ORIGIN ? { "access-control-allow-origin": ORIGIN, "access-control-allow-credentials": "true" } : {}),
   });
   res.end(JSON.stringify(obj));
@@ -226,14 +289,10 @@ async function handle(req, res) {
 
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
-      ...(ORIGIN
-        ? {
-            "access-control-allow-origin": ORIGIN,
-            "access-control-allow-credentials": "true",
-            "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-            "access-control-allow-headers": "content-type",
-          }
-        : {}),
+      "access-control-allow-origin": ORIGIN || "*",
+      ...(ORIGIN ? { "access-control-allow-credentials": "true" } : {}),
+      "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+      "access-control-allow-headers": "content-type",
     });
     return res.end();
   }
@@ -248,6 +307,88 @@ async function handle(req, res) {
       res.writeHead(404);
       return res.end("not found");
     }
+  }
+
+  /* ---------- 留言板：开放接口，无需登录 ---------- */
+  if (path === "/guestbook-api/messages" && req.method === "GET") {
+    const ip = clientIp(req);
+    return json(
+      res,
+      200,
+      readMessages().map((m) => ({
+        ...m,
+        ip: undefined,
+        likes: undefined,
+        likeCount: Array.isArray(m.likes) ? m.likes.length : 0,
+        liked: Array.isArray(m.likes) && m.likes.includes(ip),
+        replies: (Array.isArray(m.replies) ? m.replies : []).map((r) => ({ ...r, ip: undefined })),
+      }))
+    );
+  }
+
+  if (path === "/guestbook-api/messages" && req.method === "POST") {
+    let body;
+    try { body = await readBody(req); } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+    const name = cleanStr(body.name, 24).trim();
+    const text = cleanStr(body.text, 1000).trim();
+    if (!name || !text) return json(res, 400, { ok: false, error: "请填写名字和留言内容" });
+    const ip = clientIp(req);
+    const msg = {
+      id: "g" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+      name,
+      text,
+      ip,
+      location: await locate(ip),
+      ts: Date.now(),
+      likes: [],
+      replies: [],
+    };
+    const list = readMessages();
+    list.unshift(msg);
+    try { await writeMessages(list); } catch (e) { return json(res, 500, { ok: false, error: "保存失败" }); }
+    return json(res, 200, { ok: true, message: { ...msg, ip: undefined } });
+  }
+
+  if (path === "/guestbook-api/like" && req.method === "POST") {
+    let body;
+    try { body = await readBody(req); } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+    const id = cleanStr(body.id, 80);
+    if (!id) return json(res, 400, { ok: false, error: "缺少 id" });
+    const list = readMessages();
+    const m = list.find((x) => x.id === id);
+    if (!m) return json(res, 404, { ok: false, error: "留言不存在" });
+    if (!Array.isArray(m.likes)) m.likes = [];
+    const ip = clientIp(req);
+    const i = m.likes.indexOf(ip);
+    if (i >= 0) m.likes.splice(i, 1);
+    else m.likes.push(ip);
+    try { await writeMessages(list); } catch (e) { return json(res, 500, { ok: false, error: "保存失败" }); }
+    return json(res, 200, { ok: true, likeCount: m.likes.length, liked: i < 0 });
+  }
+
+  if (path === "/guestbook-api/reply" && req.method === "POST") {
+    let body;
+    try { body = await readBody(req); } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+    const id = cleanStr(body.id, 80);
+    const name = cleanStr(body.name, 24).trim();
+    const text = cleanStr(body.text, 500).trim();
+    if (!id || !name || !text) return json(res, 400, { ok: false, error: "请填写名字和回复内容" });
+    const list = readMessages();
+    const m = list.find((x) => x.id === id);
+    if (!m) return json(res, 404, { ok: false, error: "留言不存在" });
+    if (!Array.isArray(m.replies)) m.replies = [];
+    const ip = clientIp(req);
+    const reply = {
+      id: "r" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+      name,
+      text,
+      ip,
+      location: await locate(ip),
+      ts: Date.now(),
+    };
+    m.replies.push(reply);
+    try { await writeMessages(list); } catch (e) { return json(res, 500, { ok: false, error: "保存失败" }); }
+    return json(res, 200, { ok: true, reply: { ...reply, ip: undefined } });
   }
 
   if (path === "/moments-api/posts" && req.method === "GET") {
@@ -354,5 +495,6 @@ http
   .listen(PORT, HOST, () => {
     console.log(`[moments-api] 监听 http://${HOST}:${PORT}`);
     console.log(`[moments-api] 数据文件 ${DATA}`);
+    console.log(`[moments-api] 留言数据 ${GUESTBOOK_DATA}`);
     console.log(`[moments-api] 作者密码已配置: ${PASSWORD ? "是" : "否（发布/删除不可用）"}`);
   });
